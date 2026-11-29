@@ -266,7 +266,13 @@ def _qualified(index: PartIndex) -> bool:
 def _external_frame(index: PartIndex, part: Part) -> Matrix4:
     root = next(p for p in index.parts if p.is_root)
     a = _frame(list(struct.unpack("<9d", root.placement.raw_coordinate_bytes)))
-    b = _frame(list(struct.unpack("<9d", part.placement.raw_coordinate_bytes)))
+    # A reference record keeps two frames. The first maps the target's stored
+    # coordinates into this document: the reference is placed with it. The
+    # second is the occurrence's own part frame, the first composed with the
+    # target's root frame as it was when this document was saved; composing it
+    # with the target's root frame again would apply that frame twice.
+    values = [v for v in part.placement.values if v is not None]
+    b = _frame(values) if len(values) == len(part.placement.values) == 9 else None
     frame = _relative(a, b) if a is not None and b is not None else None
     if frame is None or part.flags not in (0x50, 0x58) or part.entities:
         raise _Failure(

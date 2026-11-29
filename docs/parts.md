@@ -165,8 +165,11 @@ A part frame is not an established transform for a resource's geometry:
 The second nine-double block is retained in `coordinate_values`,
 `raw_coordinate_bytes` and `coordinate_byte_range`. It stores origin, Z axis
 and X axis; the Y axis is their cross product. The first block remains available
-as `values`, `raw_bytes` and `byte_range`, with no geometry-transform meaning
-assigned. No axis normalization or coordinate repair is performed. Nonfinite
+as `values`, `raw_bytes` and `byte_range`; the single-file reader assigns it no
+geometry-transform meaning. In an external reference record it is the frame that
+maps the target's stored coordinates into this document, which `read_assembly`
+places the target with (see [references](references.md)). No axis normalization
+or coordinate repair is performed. Nonfinite
 numbers become `None` in JSON-compatible values, while raw bits are preserved.
 Non-orthonormal frames and overflow produce diagnostics and unavailable
 transforms. Mirrored records retain `is_mirror=True` and their raw coordinates.

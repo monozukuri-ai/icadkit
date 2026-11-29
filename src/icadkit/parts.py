@@ -130,7 +130,9 @@ class PartPlacement:
     Matrices use rows and act on column vectors, in millimetres. world_transform
     comes from the saved part frame; local_transform is inverse(parent world)
     times world. The original first block (values/raw_bytes) is retained, but
-    is not used as the part frame or as a geometry transform.
+    is not used as the part frame or as a geometry transform. For an external
+    reference it is the frame that maps the target's stored coordinates into
+    this document, which read_assembly places the target with.
     Qualified global frames normalize by inverse(saved root frame). Coordinate
     transforms remain right-handed, matching the SDK. orientation transforms
     additionally encode the saved occurrence parity by reversing Y for a mirror.

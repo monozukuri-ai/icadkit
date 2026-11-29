@@ -122,6 +122,43 @@ def test_shared_definition_distinct_occurrence_ids_and_independent_geometry(
     )
 
 
+def test_reference_is_placed_with_its_first_frame_not_its_part_frame(tmp_path):
+    # A source saved after its target's root frame moved keeps two different
+    # frames in the reference record. The first still maps the target's stored
+    # coordinates; the second, the occurrence's own part frame, already
+    # includes the target's root frame (here Rz=90 applied to (10,20,30), then
+    # the translation). Placing with the second would apply that frame twice.
+    write(tmp_path, "child.icd", solid(root=(10, 20, 30), position=(11, 22, 33)))
+    data = view_parts(
+        [
+            part(ROOT, root=True, child=A),
+            part(
+                A,
+                parent=ROOT,
+                name="instance0",
+                flags=0x50,
+                reference="child",
+                reference_position=(100, 200, 300),
+                reference_axes=(0, 0, 1, 0, 1, 0),
+                position=(80, 210, 330),
+                axes=(0, 0, 1, 0, 1, 0),
+            ),
+        ]
+    )
+    external = next(p for p in icadkit.read(data).read_parts().parts if p.is_external)
+    # The single-file reader keeps reporting the occurrence's own part frame.
+    assert [r[3] for r in external.placement.world_transform[:3]] == [80, 210, 330]
+    assert external.placement.values[:3] == (100, 200, 300)
+
+    a = assemble(tmp_path, data)
+    assert [r.status for r in a.references] == ["resolved"]
+    primitive = a.occurrences[1].entities[0].primitive
+    # The stored origin (11,22,33) undergoes Rz=90 and the translation once.
+    assert [r[3] for r in primitive.world_transform[:3]] == pytest.approx(
+        [78, 211, 333]
+    )
+
+
 def test_double_reflection_preserves_native_signed_height_and_source_bytes(tmp_path):
     write(tmp_path, "child.icd", solid(mirrored=True))
     a = assemble(tmp_path, host(mirror=True))

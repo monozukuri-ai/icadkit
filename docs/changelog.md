@@ -4,6 +4,19 @@
 
 ### Fixed
 
+- `read_assembly` places an external reference with the first coordinate
+  block of its record. A reference record keeps two frames: the first maps
+  the target's stored coordinates into the source document, and the second
+  is the occurrence's own part frame, the first composed with the target's
+  root frame as it was when the source was saved. The second block was read
+  as the reference frame, and because the target's root frame is then
+  applied once more, a target whose root frame is not the identity was
+  placed with that frame applied twice whenever the source had been saved
+  after the target's root frame was set. A source saved before the target's
+  root frame moved stores the same frame in both blocks and places as
+  before. The single-file reader is unchanged: `Part.placement` of a
+  reference record still reports the occurrence's own part frame, and the
+  first block stays in `values` / `raw_bytes`.
 - Part records that left the index partial, so that no part frame was
   evaluated and `read_part_shapes` reported every part `shape.frame`, now
   read:

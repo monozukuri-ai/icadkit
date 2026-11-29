@@ -24,7 +24,18 @@ def part(
     flags=None,
     reference="",
     profile="v8l3",
+    reference_position=None,
+    reference_axes=None,
 ):
+    """One 352-byte part record.
+
+    ``position`` and ``axes`` (Z axis, X axis) are the part frame, stored in
+    the second coordinate block. An external reference record also stores the
+    frame its target is placed with, in the first block. Saved files write
+    the same frame in both blocks unless the source was saved after the
+    target's root frame moved; ``reference_position`` and ``reference_axes``
+    set the first block apart for that case.
+    """
     data = bytearray(356)
     tag = {
         "v7l2": 0x61000001,
@@ -41,7 +52,14 @@ def part(
     struct.pack_into("<5I", data, 0, tag, 352, 64 if root else 0, 0, source_id)
     data[20:60] = name.encode("cp932").ljust(40, b" ")
     data[60:108] = comment.encode("cp932").ljust(48, b" ")
-    struct.pack_into("<9d", data, 108, *position, 0, 0, 1, 1, 0, 0)
+    if reference:
+        first = (
+            *(position if reference_position is None else reference_position),
+            *(axes if reference_axes is None else reference_axes),
+        )
+    else:
+        first = (*position, 0, 0, 1, 1, 0, 0)
+    struct.pack_into("<9d", data, 108, *first)
     struct.pack_into("<9d", data, 180, *position, *axes)
     struct.pack_into("<4I", data, 260, parent, child, previous, next_id)
     if flags is not None:

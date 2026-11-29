@@ -103,9 +103,16 @@ does not certify geometry. `model_status` remains `partial`.
 
 ## Placement and geometry
 
-Stored reference frames map the target's saved coordinate basis. For source root
-frame `R`, saved reference frame `F`, referenced root frame `T`, and mirror matrix
-`J = diag(1,-1,1,1)` (identity for an unmirrored reference), the normalized map is:
+Stored reference frames map the target's saved coordinate basis. A reference
+record keeps two coordinate blocks. The first is the reference frame `F`: it maps
+the target's stored coordinates into the source document. The second is the
+occurrence's own part frame, which the single-file reader reports as
+`Part.placement`: it equals `F * T` for the target root frame `T` at the time the
+source was saved, so it equals `F` only while that root frame was the identity,
+and it is not updated when the target changes afterwards. For source root frame
+`R`, reference frame `F`, the referenced root frame `T` as the target file has it
+now, and mirror matrix `J = diag(1,-1,1,1)` (identity for an unmirrored
+reference), the normalized map is:
 
 ```text
 external_map = inverse(R) * F * J * T
@@ -114,7 +121,9 @@ placed_geometry = child_document_transform * target_root_normalized_geometry
 ```
 
 The `T` factor restores the target's saved basis once. Omitting it misplaces files
-with edited root coordinates. Internal part/entity frames already include their
+with edited root coordinates; taking `F` from the second block instead applies `T`
+twice for a source saved after the target's root frame was set. Internal
+part/entity frames already include their
 saved placement; internal parents are not multiplied down again. Each external
 level composes independently, including double mirrors. `world_transform` retains
 the proper SDK coordinate frame; `orientation_world_transform` carries reflection.
@@ -171,3 +180,10 @@ placements. Browser checks cover picking, owning occurrence, parent visibility
 and missing references. Synthetic tests cover ambiguity, cycles, search policies
 and limits. SDK capture used V8L3-09A saving older formats, not separate old product
 installations. V8L4 has no real input or environment and remains unqualified.
+
+In all of those assemblies the two coordinate blocks of every reference record are
+equal, so they do not tell the blocks apart. Assemblies whose targets had a
+non-identity root frame when the source was saved store `F * T` in the second
+block. For one such reference the SDK's frame of the loaded occurrence and the
+centroid and extent of its solid equal `inverse(R) * F * T` with `F` from the first
+block; with `F` from the second block they are off by the target's root offset.
