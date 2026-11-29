@@ -73,13 +73,16 @@ require `0x61000003`, and V8L4 requires `0x61000004`. Unknown layouts stop with
 source ranges and diagnostics.
 
 V8L4 (`icad-v8l4-parts-r3`, qualified on seven 2026 production files) keeps the
-V8L3 352-byte record and entity policy. Two record variants were observed only
-there: an external occurrence (flags `0x50`) may be 916 bytes, appending 564
-bytes behind the marker `0x101` at offset 360 (counted UTF-16 attribute strings
-and resource links) that are retained as `part_metadata_extension`; and the
+V8L3 352-byte record and entity policy. Four record variants were observed
+only there: an external occurrence (flags `0x50`) may be 916 bytes, appending
+564 bytes behind the marker `0x101` at offset 360 (counted UTF-16 attribute
+strings and resource links) that are retained as `part_metadata_extension`; the
 user attribute text record (`User_*,"value"` pairs, read as `extra_info`) saves
-230 instead of 1 in its second word. Both stay unqualified under V8L1–V8L3
-headers.
+230 instead of 1 in its second word; a one-fragment attribute of subtype
+`0xb0000000` saves 15 there and is retained as an opaque attribute; and the
+348-byte extension of a 700-byte owner may save 2 instead of 1 in its third
+word, with the extension retained as `part_metadata_extension` as before. All
+four stay unqualified under V8L1–V8L3 headers.
 
 V7L2–V7L5 expose inventory, hierarchy, names, comments, stored attributes and
 root-relative millimetre frames, with opaque entity geometry. Their saved final
@@ -189,6 +192,12 @@ with `source_id`, `subtype`, `owner_id`, `byte_range`, exact `raw_bytes` and
 leave `status.index="complete"`, while `stored_attributes="partial"` and
 `parts.attribute_semantics` report unknown attribute meaning. Unknown attribute layouts retain a partial index and opaque bytes; unknown
 record framing stops traversal. `max_property_bytes` applies to these payloads.
+
+A single-fragment binary attribute is qualified by its subtype, length and
+leading byte together. Subtype `0x19000000` is one 88-byte layout whose
+leading byte is 1, 2 or 3; subtype `0x1a000000` is a counted list, a 40-byte
+head followed by one 56-byte entry per count in the leading byte (96 bytes for
+one entry, 152 for two). Another length or count stays an unknown layout.
 
 Attribute records can also consist of several length-framed fragments, or carry
 the saved visibility bit. When the declared fragment count matches and the
@@ -336,6 +345,7 @@ parts, Japanese text changes and mixed native/Parasolid representations.
 Public tests use independently authored synthetic framing and malformed data;
 CAD files, vendor DLLs and schema catalogs are excluded from distributions.
 
-The qualified V7L5 originals contain an unlinked document root only. A child
-record or nonzero hierarchy link yields `parts.legacy_root_only`; V7L5 child
-assemblies are not inferred from the other V7 profiles.
+V7L5 assemblies use the V7L2–V7L4 part records: a linked document root, its
+child parts and their sibling chains are read and validated like the other
+legacy profiles, and a missing or inconsistent link reports `parts.parent`,
+`parts.child` or `parts.child_chain`. Their entity geometry stays opaque.

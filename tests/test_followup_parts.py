@@ -91,6 +91,78 @@ def test_unknown_attribute_layout_does_not_gain_index_completeness(offset, value
     assert any(d.code == "parts.attribute_layout" for d in index.diagnostics)
 
 
+def lead_attribute(subtype, size, lead):
+    raw = bytearray(attribute(subtype, size))
+    raw[32] = lead
+    return bytes(raw)
+
+
+@pytest.mark.parametrize(
+    "subtype,size,lead",
+    [
+        # One 88-byte layout whose leading byte is 1, 2 or 3.
+        (0x19000000, 88, 2),
+        (0x19000000, 88, 3),
+        # A counted list: a 40-byte head and one 56-byte entry per count.
+        (0x1A000000, 96, 1),
+        (0x1A000000, 152, 2),
+    ],
+)
+def test_counted_binary_attributes_keep_the_index_complete(subtype, size, lead):
+    raw = lead_attribute(subtype, size, lead)
+    doc = icadkit.read(
+        view_parts(
+            [
+                part(ROOT, root=True, child=A),
+                struct.pack("<I", 0x30010000),
+                raw,
+                part(A, parent=ROOT),
+            ]
+        )
+    )
+    index = doc.read_parts()
+    assert index.status.index == index.status.hierarchy == "complete"
+    assert index.status.placements == "complete"
+    assert not [d for d in index.diagnostics if d.code == "parts.attribute_layout"]
+    root, child = index.parts
+    (a,) = root.opaque_attributes
+    assert a.owner_id == root.part_id and a.subtype == subtype
+    assert a.raw_bytes == raw == doc.source_bytes(a.byte_range)
+    # The part behind the attribute is read and placed.
+    assert child.placement.world_transform is not None
+
+
+@pytest.mark.parametrize(
+    "subtype,size,lead",
+    [
+        (0x19000000, 88, 0),
+        (0x19000000, 88, 4),
+        # The count must agree with the length, and only one and two entries
+        # are qualified.
+        (0x1A000000, 96, 2),
+        (0x1A000000, 152, 1),
+        (0x1A000000, 208, 3),
+        (0x1A000000, 40, 0),
+        # The other layouts keep their single leading byte.
+        (0x02000000, 408, 2),
+        (0x03000000, 56, 3),
+    ],
+)
+def test_unobserved_attribute_counts_stay_unqualified(subtype, size, lead):
+    index = icadkit.read(
+        view_parts(
+            [
+                part(ROOT, root=True),
+                struct.pack("<I", 0x30010000),
+                lead_attribute(subtype, size, lead),
+            ]
+        )
+    ).read_parts()
+    assert index.status.index == "partial"
+    assert not index.parts[0].opaque_attributes
+    assert any(d.code == "parts.attribute_layout" for d in index.diagnostics)
+
+
 RECORD = 0x80000007
 
 

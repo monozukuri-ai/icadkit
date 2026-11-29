@@ -867,7 +867,11 @@ impl Document {
                         && word(bytes, at + 12) == 1
                         && word(bytes, at + 356) as usize == length - 352
                         && (word(bytes, at + 360) == 1 || v8l4_external_extension)
-                        && word(bytes, at + 364) == 1;
+                        // V8L4 also saves 2 in the third word of the 700-byte owner.
+                        && (word(bytes, at + 364) == 1
+                            || (profile == PartProfile::V8L4
+                                && length == 700
+                                && word(bytes, at + 364) == 2));
                     if length != 352 && !extended_part {
                         result.index_status = Status::Partial;
                         result.issue(
@@ -916,21 +920,8 @@ impl Document {
                     // parent/child graph, not the ID prefix alone, identify it.
                     let is_root =
                         flags == 64 && matches!(source_id & 0xf0000000, 0xe0000000 | 0xa0000000);
-                    // The observed V7L5 originals contain only an unlinked root.
-                    // Do not infer a child-part layout from another version.
-                    if profile == PartProfile::V7L5
-                        && (!is_root || (260..=272).step_by(4).any(|i| word(bytes, at + i) != 0))
-                    {
-                        result.index_status = Status::Partial;
-                        result.issue(
-                            ErrorKind::Unsupported,
-                            "parts.legacy_root_only",
-                            base + at as u64,
-                            "V7L5 is qualified only for an unlinked document root",
-                        );
-                        result.opaque(base + at as u64, base + end as u64, "unparsed_entities");
-                        break;
-                    }
+                    // V7L5 assemblies save their child parts in the V7L2–V7L4
+                    // records; the hierarchy check below validates every link.
                     if !is_root
                         && (!matches!(flags, 0 | 8 | 0x50 | 0x58)
                             || source_id & 0xf0000000 != 0xa0000000)
@@ -1003,10 +994,14 @@ impl Document {
                         || (profile.mirrors() && word(bytes, at + 12) == 0xcf011081))
                 {
                     // The second word is 1 in every V7L7–V8L3 record; V8L4 user
-                    // attribute text (the same `User_*,"value"` list) saves 230.
+                    // attribute text (the same `User_*,"value"` list) saves 230, and
+                    // a V8L4 record of subtype 0xb0000000 in one fragment saves 15.
                     if length >= 32
                         && (word(bytes, at + 4) == 1
-                            || (profile == PartProfile::V8L4 && word(bytes, at + 4) == 230))
+                            || (profile == PartProfile::V8L4
+                                && (word(bytes, at + 4) == 230
+                                    || (word(bytes, at + 4) == 15
+                                        && word(bytes, at + 28) == 0xb0000000))))
                         && word(bytes, at + 8) == 0
                         && word(bytes, at + 20) == 0
                         && word(bytes, at + 24) & 0xff000000 == 0xfd000000
@@ -1037,15 +1032,23 @@ impl Document {
                             );
                         } else if length >= 36
                             && word(bytes, at + 16) & 0xf0000000 == 0x80000000
-                            && (bytes[at + 32] == 1
-                                || (subtype == 0x19000000 && bytes[at + 32] == 2))
-                            && matches!(
-                                (subtype, length),
+                            && match (subtype, length) {
                                 (0x02000000, 408 | 472 | 616)
-                                    | (0x03000000 | 0x04000000, 56)
-                                    | (0x06000000, 48)
-                                    | (0x19000000, 88)
-                            )
+                                | (0x03000000 | 0x04000000, 56)
+                                | (0x06000000, 48) => bytes[at + 32] == 1,
+                                // The leading byte is 1, 2 or 3 in the same 88 bytes.
+                                (0x19000000, 88) => matches!(bytes[at + 32], 1..=3),
+                                // A counted list: the leading byte counts 56-byte
+                                // entries behind the 40-byte head (one and two observed).
+                                (0x1a000000, 96) => bytes[at + 32] == 1,
+                                (0x1a000000, 152) => bytes[at + 32] == 2,
+                                // The V8L4 payload that other records split into two
+                                // fragments; its length varies and is framed above.
+                                (0xb0000000, _) => {
+                                    profile == PartProfile::V8L4 && word(bytes, at + 4) == 15
+                                }
+                                _ => false,
+                            }
                         {
                             // Qualified framing only. Do not interpret binary attributes
                             // as text or claim their material/BOM/constraint semantics.

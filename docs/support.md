@@ -233,6 +233,7 @@ raw nodes and B-Rep structures can coexist. Process one resource at a time and
 use small pages for large NURBS entities. The [API reference](api.md) lists the
 defaults and exception behavior.
 
-The qualified V7L5 originals contain an unlinked document root only. A child
-record or nonzero hierarchy link yields `parts.legacy_root_only`; V7L5 child
-assemblies are not inferred from the other V7 profiles.
+V7L5 assemblies use the V7L2–V7L4 part records: a linked document root, its
+child parts and their sibling chains are read and validated like the other
+legacy profiles, and a missing or inconsistent link reports `parts.parent`,
+`parts.child` or `parts.child_chain`. Their entity geometry stays opaque.

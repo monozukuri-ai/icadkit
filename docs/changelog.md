@@ -4,6 +4,24 @@
 
 ### Fixed
 
+- Part records that left the index partial, so that no part frame was
+  evaluated and `read_part_shapes` reported every part `shape.frame`, now
+  read:
+  - a V8L4 700-byte owner whose 348-byte extension saves 2 instead of 1 in
+    its third word. The extension stays opaque `part_metadata_extension`;
+    V8L1–V8L3 headers still require 1 and report `parts.record_layout`.
+  - single-fragment binary attributes of subtype `0x19000000` (88 bytes)
+    with a leading byte of 3, and of subtype `0x1a000000`, a counted list
+    with a 40-byte head and one 56-byte entry per count (96 bytes for one
+    entry, 152 for two). They are retained as `PartOpaqueAttribute`; another
+    length or count still reports `parts.attribute_layout`.
+  - under V8L4, a one-fragment attribute of subtype `0xb0000000` whose second
+    word is 15 (the payload that other V8L4 records split into two
+    fragments), retained as `PartOpaqueAttribute`. Saved bodies, which need
+    a complete index, then bind to their parts.
+  - V7L5 assemblies. A linked root and its child parts use the V7L2–V7L4
+    records and pass the same hierarchy checks; `parts.legacy_root_only` is
+    no longer reported.
 - Leader notes whose drawn leader has more than three points (the tip, two
   or more elbows and the end of the shelf; a 2026 production drawing) read
   `complete` with the full `path`. 0.3.11 unpacked exactly three points and

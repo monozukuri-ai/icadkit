@@ -4,7 +4,7 @@ import struct
 
 import pytest
 from parameter_fixtures import parametric_part, preamble
-from part_fixtures import ROOT, A, part, view_parts
+from part_fixtures import ROOT, A, B, part, view_parts
 from test_native import native
 from test_saved import document as saved_document
 
@@ -130,10 +130,49 @@ def test_old_saved_binding_uses_native_ids_and_resource_guards(profile, defect):
     assert icadkit.read_csg(doc).status == "unsupported"
 
 
-@pytest.mark.parametrize("offset", [8, 260, 264, 268, 272])
-def test_v7l5_child_layout_is_not_inferred_from_other_versions(offset):
+@pytest.mark.parametrize("profile", ["v7l2", "v7l3", "v7l4", "v7l5"])
+def test_legacy_assemblies_read_their_child_parts(profile):
+    # V7L5 saves an assembly in the same records as V7L2–V7L4: a linked root,
+    # its children and their sibling chain.
+    ix = icadkit.read(
+        view_parts(
+            [
+                part(ROOT, root=True, child=A, name="Assembly", profile=profile),
+                part(A, parent=ROOT, next_id=B, position=(10, 0, 0), profile=profile),
+                part(B, parent=ROOT, previous=A, name="部品2", profile=profile),
+            ],
+            profile=profile,
+        )
+    ).read_parts()
+    assert ix.status.index == ix.status.hierarchy == "complete"
+    assert ix.status.placements == "complete"
+    assert not ix.diagnostics
+    assert ix.profile.profile_id == f"icad-{profile}-parts-r1"
+    root, first, second = ix.parts
+    assert [p.part_id for p in ix.children(root.part_id)] == [
+        first.part_id,
+        second.part_id,
+    ]
+    assert first.placement.world_transform[0][3] == pytest.approx(10.0)
+
+
+@pytest.mark.parametrize(
+    "offset,code",
+    [
+        # A root that names a child the view does not hold, a root with a
+        # parent or a sibling, and a root that is not flagged as one.
+        (264, "parts.child"),
+        (260, "parts.parent"),
+        (268, "parts.parent"),
+        (272, "parts.parent"),
+        (8, "parts.kind"),
+    ],
+)
+def test_v7l5_links_are_checked_like_the_other_legacy_profiles(offset, code):
     raw = bytearray(part(ROOT, root=True, profile="v7l5"))
     struct.pack_into("<I", raw, offset, A if offset != 8 else 0)
     ix = icadkit.read(view_parts([raw], profile="v7l5")).read_parts()
-    assert ix.profile is None and not ix.parts
-    assert any(d.code == "parts.legacy_root_only" for d in ix.diagnostics)
+    assert ix.status.hierarchy != "complete"
+    assert ix.status.placements == "unsupported"
+    assert any(d.code == code for d in ix.diagnostics)
+    assert not any(d.code == "parts.legacy_root_only" for d in ix.diagnostics)
