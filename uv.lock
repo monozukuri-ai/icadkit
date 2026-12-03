@@ -152,7 +152,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "parasolid-kit", extras = ["occt"], marker = "extra == 'preview'", specifier = ">=0.3.14,<0.4" }]
+requires-dist = [{ name = "parasolid-kit", extras = ["occt"], marker = "extra == 'preview'", specifier = ">=0.3.14,<0.5" }]
 provides-extras = ["preview"]
 
 [package.metadata.requires-dev]

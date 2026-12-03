@@ -129,6 +129,9 @@
 
 ### Changed
 
+- The `preview` extra accepts `parasolid-kit` 0.4: the requirement is
+  `parasolid-kit[occt]>=0.3.14,<0.5` (was `<0.4`). The code is unchanged; an
+  environment that needs `parasolid-kit` 0.4 can now install the extra.
 - `SavedBodyLimits.max_source_tolerance_mm` defaults to 0.5 mm (was 0.01).
   Tolerant edges and vertices above 0.01 mm are common in production bodies
   (63 of 659 in the 2026 corpus); with the new bound 50 of the 54 bodies
