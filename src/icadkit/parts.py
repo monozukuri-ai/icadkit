@@ -251,13 +251,14 @@ class PartProfile:
             "v7_source_id",
             "v8_resource_association",
             "v8l1_saved_body",
+            "big_source_id",
         ]
         | None
     )
-    csg_layout: Literal["v7_postfix"] | None
+    csg_layout: Literal["v7_postfix", "v7_leaf", "v8_embedded_leaf"] | None
     view_byte_range: ByteRange
     part_byte_range: ByteRange
-    mirror_policy: Literal["stored_parity"] | None = None
+    mirror_policy: Literal["stored_parity", "stored_frame"] | None = None
 
 
 @dataclass(frozen=True)
@@ -568,6 +569,11 @@ def _read_parts(doc: "Document", limits: PartLimits | None) -> PartIndex:
         profile is not None and profile.coordinate_convention == "root_relative"
     )
     mirrors_qualified = profile is not None and profile.mirror_policy == "stored_parity"
+    # "stored_frame" (V7L2–V7L5) exposes the rigid frame of a mirrored internal
+    # occurrence only: no signed orientation, and its descendants stay blocked.
+    mirror_frames = mirrors_qualified or (
+        profile is not None and profile.mirror_policy == "stored_frame"
+    )
     inventory_only = profile is not None and profile.entity_policy == "inventory_only"
     opaque_entities = profile is not None and profile.entity_policy in (
         "inventory_only",
@@ -601,8 +607,9 @@ def _read_parts(doc: "Document", limits: PartLimits | None) -> PartIndex:
                 "unsupported",
                 "parts.inventory_profile",
                 12,
-                "This inventory profile does not qualify units, placement, geometry "
-                "or appearance; raw values retained",
+                "This inventory profile qualifies the root frame and saved root "
+                "bodies only; other placement, native geometry and appearance are "
+                "retained raw",
             )
         )
     blocked_placements: set[int] = set()
@@ -790,12 +797,22 @@ def _read_parts(doc: "Document", limits: PartLimits | None) -> PartIndex:
                     reference,
                     "partial" if external else "complete",
                 )
-        placement_range = ByteRange(at + 108, at + 180)
-        coordinate_range = ByteRange(at + 180, at + 252)
+        # A part record stores the placement block before its frame. A V5 owner
+        # record stores one frame, and a V3 document root stores none: their
+        # missing blocks are empty ranges, never neighbouring bytes.
+        frame_at = p["frame_offset"]
+        placement_range = (
+            ByteRange(at + 108, at + 180) if frame_at == 180 else ByteRange(at, at)
+        )
+        coordinate_range = (
+            ByteRange(at + frame_at, at + frame_at + 72)
+            if frame_at is not None
+            else ByteRange(at, at)
+        )
         finite = all(
             math.isfinite(v) for v in p["placement_values"] + p["coordinate_values"]
         )
-        mirror_supported = mirrors_qualified and not external
+        mirror_supported = mirror_frames and not external
         world = (
             _frame(p["coordinate_values"])
             if known and (not mirror or mirror_supported)
@@ -860,7 +877,8 @@ def _read_parts(doc: "Document", limits: PartLimits | None) -> PartIndex:
                             "global frame unavailable",
                         )
                     )
-        if inventory_only:
+        if inventory_only and not (p["is_root"] and root_relative):
+            # An inventory profile qualifies the root frame only.
             world = None
             if placement_status != "invalid":
                 placement_status = "unsupported"

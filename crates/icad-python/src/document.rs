@@ -435,6 +435,7 @@ impl DocumentHandle {
             p.set_item("raw_comment", PyBytes::new(py, &part.raw_comment))?;
             p.set_item("placement_values", part.placement_values)?;
             p.set_item("coordinate_values", part.coordinate_values)?;
+            p.set_item("frame_offset", part.frame_offset)?;
             p.set_item(
                 "raw_reference_name",
                 PyBytes::new(py, &part.raw_reference_name),
@@ -700,6 +701,19 @@ impl DocumentHandle {
         let entity = self
             .inner
             .read_component(icad_core::ByteRange { start, end })
+            .map_err(inspection_error)?;
+        entity_dict(py, entity)
+    }
+
+    fn read_embedded_component<'py>(
+        &self,
+        py: Python<'py>,
+        start: u64,
+        end: u64,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let entity = self
+            .inner
+            .read_embedded_component(icad_core::ByteRange { start, end })
             .map_err(inspection_error)?;
         entity_dict(py, entity)
     }

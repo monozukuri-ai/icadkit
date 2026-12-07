@@ -118,19 +118,36 @@ def test_mirrored_extended_text_keeps_owner_and_does_not_hide_primitives(profile
 
 
 @pytest.mark.parametrize("profile", ["v7l2", "v7l3", "v7l4"])
-def test_unqualified_older_mirror_keeps_transforms_unavailable(profile):
+def test_older_mirror_exposes_the_stored_frame_only(profile):
     ix = icadkit.read(
         view_parts(
             [
                 part(ROOT, root=True, child=A, profile=profile),
-                part(A, parent=ROOT, flags=8, profile=profile),
+                part(
+                    A,
+                    parent=ROOT,
+                    flags=8,
+                    child=B,
+                    position=(7, 11, 13),
+                    profile=profile,
+                ),
+                part(B, parent=A, profile=profile),
             ],
             profile=profile,
         )
     ).read_parts()
-    assert ix.profile.mirror_policy is None
-    assert ix.parts[1].placement.world_transform is None
-    assert ix.parts[1].placement.orientation_world_transform is None
+    assert ix.profile.mirror_policy == "stored_frame"
+    mirrored, below = ix.parts[1], ix.parts[2]
+    # The rigid frame of the mirrored occurrence, as in the later profiles;
+    # no signed orientation, and nothing beneath it is placed.
+    assert tuple(row[3] for row in mirrored.placement.world_transform[:3]) == (
+        7,
+        11,
+        13,
+    )
+    assert mirrored.placement.orientation_world_transform is None
+    assert below.placement.world_transform is None
+    assert ix.status.placements == "partial"
 
 
 def test_unqualified_positive_mirrored_box_height_remains_invalid():

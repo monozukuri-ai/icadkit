@@ -605,4 +605,17 @@ impl Document {
             range,
         ))
     }
+
+    /// Decode one component record saved inside an owner's metadata block,
+    /// without an owner context. The caller has framed the record and checks
+    /// the saved tree that names it and the root frame.
+    pub fn read_embedded_component(
+        &self,
+        range: ByteRange,
+    ) -> Result<crate::native::NativeEntityRecord, InspectError> {
+        Ok(crate::native::read_embedded_entity(
+            self.source_bytes(range)?,
+            range,
+        ))
+    }
 }

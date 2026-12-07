@@ -97,7 +97,8 @@ def test_old_index_qualifies_frames_but_retains_geometry_as_opaque(profile):
     # Saved final bodies are indexed separately; no marker means no body.
     saved = icadkit.read_saved_bodies(doc)
     assert saved.status == "complete" and not saved.bodies
-    assert icadkit.read_csg(doc).status == "unsupported"
+    # A listed record without a saved single-leaf tree is not a body either.
+    assert icadkit.read_csg(doc).bodies == ()
 
 
 @pytest.mark.parametrize("profile", LEGACY)
@@ -127,7 +128,7 @@ def test_old_saved_binding_uses_native_ids_and_resource_guards(profile, defect):
         assert body.resource_frame_range.start == (
             doc.resources[0].owner_range.start + 32
         )
-    assert icadkit.read_csg(doc).status == "unsupported"
+    assert icadkit.read_csg(doc).bodies == ()
 
 
 @pytest.mark.parametrize("profile", ["v7l2", "v7l3", "v7l4", "v7l5"])

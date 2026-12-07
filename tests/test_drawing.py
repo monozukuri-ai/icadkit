@@ -330,7 +330,7 @@ def test_limits_and_wrong_types():
 
 
 @pytest.mark.parametrize("version", [b"\0\x06\0\x01", b"\0\x06\0\x02", b"\0\x07\0\x01"])
-def test_big_part_hierarchy_preserves_unqualified_placement(version):
+def test_big_part_hierarchy_places_the_root_only(version):
     stream = big_part(child=0xA0000002) + big_part(
         0xA0000002, root=False, parent=0xE0000001
     )
@@ -343,8 +343,12 @@ def test_big_part_hierarchy_preserves_unqualified_placement(version):
     assert p.parts[1].name == "試作部品"
     assert p.profile.byte_order == "big" and p.profile.entity_policy == "inventory_only"
     assert p.parts[0].placement.values[:3] == (13, -7, 5)
-    assert all(x.placement.world_transform is None for x in p.parts)
-    assert p.source_length_unit is None and p.status.native_geometry == "unsupported"
+    # The root frame is the document frame; frames of other parts stay raw.
+    root, child = p.parts
+    assert [row[3] for row in root.placement.world_transform[:3]] == [0, 0, 0]
+    assert child.placement.world_transform is None
+    assert p.profile.saved_body_layout == "big_source_id"
+    assert p.source_length_unit == "mm" and p.status.native_geometry == "unsupported"
     assert not d.read_drawing().entities
     with pytest.raises(icadkit.LimitExceededError):
         d.read_parts(limits=icadkit.PartLimits(max_parts=1))

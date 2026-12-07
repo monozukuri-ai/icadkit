@@ -111,6 +111,10 @@ profile covers qualified toroidal resources without an external catalog.
 
 Qualified millimetre frames and bounded native/saved geometry cover
 V7L6/V7L7 and V8L1/V8L2/V8L3/V8L4, including internal mirrors.
+A body saved as a single leaf is read in V7L2–V7L5 and V8L2–V8L4, and the
+saved bodies owned by the root of a big-endian V3L4, V3L5, V3L8, V3L9,
+V5L1–V5L4, V6L1, V6L2 or V7L1 document bind and convert; see the
+[support table](docs/support.md).
 Signed occurrence orientation is separate from already placed geometry; see
 [mirror semantics](docs/parts.md#coordinate-frames-and-units). Explicit
 [external-reference resolution](docs/references.md) now composes qualified child

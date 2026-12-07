@@ -47,6 +47,10 @@ pub struct PartRecord {
     pub first_child_source_id: u32,
     pub previous_source_id: u32,
     pub next_source_id: u32,
+    /// Offset of the nine frame doubles inside the record: 180 in a part
+    /// record, 132 in a V5 owner record, None for a document root that has no
+    /// record of its own (its frame is the identity).
+    pub frame_offset: Option<u32>,
 }
 
 /// A saved material subrecord (tag `0x7a`, 216 bytes) of the metadata block
@@ -151,6 +155,73 @@ fn collect_materials(part: &mut PartRecord, block: &[u8], base: u64) {
     }
 }
 
+/// Big-endian versions whose 3D view and saved root bodies are qualified.
+/// V6L1, V6L2 and V7L1 save `61000001` part records; V5L1–V5L4 save one owner
+/// record; the V3 documents save no owner and are their own root.
+fn big_profile_id(raw_version: [u8; 4]) -> Option<&'static str> {
+    match raw_version {
+        [0, 3, 0, 4] => Some("icad-v3l4-big-parts-r1"),
+        [0, 3, 0, 5] => Some("icad-v3l5-big-parts-r1"),
+        [0, 3, 0, 8] => Some("icad-v3l8-big-parts-r1"),
+        [0, 3, 0, 9] => Some("icad-v3l9-big-parts-r1"),
+        [0, 5, 0, 1] => Some("icad-v5l1-big-parts-r1"),
+        [0, 5, 0, 2] => Some("icad-v5l2-big-parts-r1"),
+        [0, 5, 0, 3] => Some("icad-v5l3-big-parts-r1"),
+        [0, 5, 0, 4] => Some("icad-v5l4-big-parts-r1"),
+        [0, 6, 0, 1] => Some("icad-v6l1-big-parts-r1"),
+        [0, 6, 0, 2] => Some("icad-v6l2-big-parts-r1"),
+        [0, 7, 0, 1] => Some("icad-v7l1-big-parts-r1"),
+        _ => None,
+    }
+}
+
+const IDENTITY_FRAME: [f64; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0];
+
+/// Identifier of a root that stores none: a V3 document root and a V5 owner
+/// record. It has the root prefix and no stored record uses it; zero would
+/// read as "no parent" in the hierarchy links.
+const UNSTORED_ROOT_ID: u32 = 0xe000_0000;
+
+/// The framing of one big-endian metadata block: the fixed header and its
+/// counted, length-framed records. Lengths are 16-bit, in the file's byte
+/// order, and the record tag is the fourth byte in either byte order. The
+/// records must consume the block exactly; their contents stay opaque.
+fn big_metadata_layout(b: &[u8]) -> bool {
+    let u = |i: usize| u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    if b.len() < 164
+        || !matches!(u(0), 0x20000000 | 0x21000000)
+        || u(4) as usize + 4 != b.len()
+        || u(12) != 0
+        || b[16] != 0
+        || b[17] != 0x88
+        || !matches!(b[18], 0x00 | 0x50 | 0x51 | 0x58)
+        || b[19] != 0xc9
+    {
+        return false;
+    }
+    let count = u(8) as usize;
+    if count == 0 || count > (b.len() - 160) / 4 {
+        return false;
+    }
+    let mut at = 160;
+    for _ in 0..count {
+        if b.len() - at < 4 {
+            return false;
+        }
+        let length = u16::from_be_bytes([b[at], b[at + 1]]) as usize;
+        if length < 4
+            || !length.is_multiple_of(4)
+            || length > b.len() - at
+            || b[at + 2] != 0
+            || !matches!(b[at + 3], 0x79..=0x7c | 0x81)
+        {
+            return false;
+        }
+        at += length;
+    }
+    at == b.len()
+}
+
 fn limit(at: u64, code: &'static str, message: &str) -> InspectError {
     InspectError::format(ErrorKind::LimitExceeded, code, at, message)
 }
@@ -183,7 +254,7 @@ impl PartProfile {
                 "opaque_entities",
                 Some("mm"),
                 Some("v7_legacy_source_id"),
-                None,
+                Some("v7_leaf"),
             ),
             Self::V7L3 => (
                 "icad-v7l3-parts-r1",
@@ -191,7 +262,7 @@ impl PartProfile {
                 "opaque_entities",
                 Some("mm"),
                 Some("v7_legacy_source_id"),
-                None,
+                Some("v7_leaf"),
             ),
             Self::V7L4 => (
                 "icad-v7l4-parts-r1",
@@ -199,7 +270,7 @@ impl PartProfile {
                 "opaque_entities",
                 Some("mm"),
                 Some("v7_legacy_source_id"),
-                None,
+                Some("v7_leaf"),
             ),
             Self::V7L5 => (
                 "icad-v7l5-parts-r1",
@@ -207,7 +278,7 @@ impl PartProfile {
                 "opaque_entities",
                 Some("mm"),
                 Some("v7_legacy_source_id"),
-                None,
+                Some("v7_leaf"),
             ),
             Self::V7L6 => (
                 "icad-v7l6-parts-r2",
@@ -239,7 +310,7 @@ impl PartProfile {
                 "standalone_owner",
                 Some("mm"),
                 Some("v8_resource_association"),
-                None,
+                Some("v8_embedded_leaf"),
             ),
             Self::V8L3 => (
                 "icad-v8l3-parts-r3",
@@ -247,7 +318,7 @@ impl PartProfile {
                 "saved_entities",
                 Some("mm"),
                 Some("v8_resource_association"),
-                None,
+                Some("v8_embedded_leaf"),
             ),
             Self::V8L4 => (
                 "icad-v8l4-parts-r3",
@@ -255,7 +326,7 @@ impl PartProfile {
                 "saved_entities",
                 Some("mm"),
                 Some("v8_resource_association"),
-                None,
+                Some("v8_embedded_leaf"),
             ),
         };
         PartProfileInfo {
@@ -268,7 +339,14 @@ impl PartProfile {
             source_length_unit: unit,
             saved_body_layout: saved,
             csg_layout: csg,
-            mirror_policy: self.mirrors().then_some("stored_parity"),
+            // V7L2–V7L5 mirrored occurrences keep the same stored frame, but
+            // their signed orientation, descendants and saved bodies are not
+            // qualified: only the rigid frame is exposed.
+            mirror_policy: if self.mirrors() {
+                Some("stored_parity")
+            } else {
+                Some("stored_frame")
+            },
             view_byte_range,
             part_byte_range,
         }
@@ -582,9 +660,7 @@ impl Document {
                 .collect(),
         };
         let h = &self.inspection().header;
-        if h.byte_order == ByteOrder::Big
-            && matches!(h.raw_version, [0, 6, 0, 1..=2] | [0, 7, 0, 1])
-        {
+        if h.byte_order == ByteOrder::Big && big_profile_id(h.raw_version).is_some() {
             return self.read_big_parts(result, limits);
         }
         let Some(profile) = PartProfile::from_header(h.byte_order, h.raw_version) else {
@@ -974,6 +1050,7 @@ impl Document {
                         first_child_source_id: word(bytes, at + 264),
                         previous_source_id: word(bytes, at + 268),
                         next_source_id: word(bytes, at + 272),
+                        frame_offset: Some(180),
                     });
                     for (start, stop) in [(12, 16), (252, 260), (316, 356)] {
                         result.opaque(
@@ -1236,12 +1313,114 @@ impl Document {
             for r in &view.opaque_ranges {
                 result.opaque(r.start, r.end, "view_metadata");
             }
+            let profile = |part_tag: u32, part_byte_range: ByteRange| PartProfileInfo {
+                profile_id: big_profile_id(header.raw_version).unwrap_or("icad-big-parts-r1"),
+                byte_order: ByteOrder::Big,
+                raw_version: header.raw_version,
+                part_tag,
+                // Saved root bodies are relative to the root frame, in
+                // millimetres. Frames of other parts are retained raw.
+                coordinate_convention: "root_relative",
+                entity_policy: "inventory_only",
+                source_length_unit: Some("mm"),
+                saved_body_layout: Some("big_source_id"),
+                csg_layout: None,
+                mirror_policy: None,
+                view_byte_range: view.byte_range,
+                part_byte_range,
+            };
+            // A V3 document saves no owner record: the view itself is the
+            // root, with the header name and the identity frame.
+            let document_root = header.raw_version[1] == 3;
+            if document_root {
+                let range = ByteRange {
+                    start: view.byte_range.start,
+                    end: view.byte_range.start + 8,
+                };
+                result.profile = Some(profile(0, range));
+                result.parts.push(PartRecord {
+                    byte_range: range,
+                    view_offset: view.byte_range.start,
+                    source_id: UNSTORED_ROOT_ID,
+                    flags: 64,
+                    is_root: true,
+                    raw_name: header.raw_name.to_vec(),
+                    raw_comment: vec![0; 48],
+                    placement_values: IDENTITY_FRAME,
+                    coordinate_values: IDENTITY_FRAME,
+                    raw_reference_name: vec![0; 40],
+                    extra_fields: Vec::new(),
+                    opaque_attributes: Vec::new(),
+                    entities: Vec::new(),
+                    materials: Vec::new(),
+                    parent_source_id: 0,
+                    first_child_source_id: 0,
+                    previous_source_id: 0,
+                    next_source_id: 0,
+                    frame_offset: None,
+                });
+            }
             for entry in &view.entries {
                 let b = self.source_bytes(entry.byte_range)?;
                 let at = entry.byte_range.start;
                 let u = |i: usize| ByteOrder::Big.u32(std::array::from_fn(|j| b[i + j]));
+                if entry.kind == "legacy_owner" {
+                    // One V5 owner record: a name, a comment and one frame.
+                    let layout = header.raw_version[1] == 5
+                        && result.parts.is_empty()
+                        && matches!(
+                            (entry.tag, b.len()),
+                            (Some(0x60000001), 204) | (Some(0x60000002), 244)
+                        )
+                        && u(8) == 1
+                        && b[204..].iter().all(|v| *v == 0);
+                    if !layout {
+                        result.index_status = Status::Partial;
+                        result.issue(
+                            ErrorKind::Unsupported,
+                            "parts.record_profile",
+                            at,
+                            "Unqualified big-endian owner layout; remainder retained",
+                        );
+                        result.opaque(at, view.byte_range.end - 4, "unparsed_entities");
+                        break;
+                    }
+                    let frame: [f64; 9] = std::array::from_fn(|i| {
+                        ByteOrder::Big.f64(std::array::from_fn(|j| b[132 + 8 * i + j]))
+                    });
+                    result.profile = Some(profile(entry.tag.unwrap_or(0), entry.byte_range));
+                    result.parts.push(PartRecord {
+                        byte_range: entry.byte_range,
+                        view_offset: view.byte_range.start,
+                        source_id: UNSTORED_ROOT_ID,
+                        flags: 64,
+                        is_root: true,
+                        raw_name: b[12..52].to_vec(),
+                        raw_comment: b[52..100].to_vec(),
+                        placement_values: frame,
+                        coordinate_values: frame,
+                        raw_reference_name: vec![0; 40],
+                        extra_fields: Vec::new(),
+                        opaque_attributes: Vec::new(),
+                        entities: Vec::new(),
+                        materials: Vec::new(),
+                        parent_source_id: 0,
+                        first_child_source_id: 0,
+                        previous_source_id: 0,
+                        next_source_id: 0,
+                        frame_offset: Some(132),
+                    });
+                    for (a, z) in [(8, 12), (100, 132)] {
+                        result.opaque(at + a, at + z, "part_metadata");
+                    }
+                    continue;
+                }
                 if entry.kind == "part" {
-                    if entry.tag != Some(0x61000001) || b.len() != 356 || b[10..12] != [0, 0] {
+                    if entry.tag != Some(0x61000001)
+                        || b.len() != 356
+                        || b[10..12] != [0, 0]
+                        || header.raw_version[1] < 6
+                    {
                         result.index_status = Status::Partial;
                         result.issue(
                             ErrorKind::Unsupported,
@@ -1275,24 +1454,7 @@ impl Document {
                         })
                     };
                     if result.profile.is_none() {
-                        result.profile = Some(PartProfileInfo {
-                            profile_id: match header.raw_version {
-                                [0, 6, 0, 1] => "icad-v6l1-big-parts-r1",
-                                [0, 6, 0, 2] => "icad-v6l2-big-parts-r1",
-                                _ => "icad-v7l1-big-parts-r1",
-                            },
-                            byte_order: ByteOrder::Big,
-                            raw_version: header.raw_version,
-                            part_tag: 0x61000001,
-                            coordinate_convention: "unqualified",
-                            entity_policy: "inventory_only",
-                            source_length_unit: None,
-                            saved_body_layout: None,
-                            csg_layout: None,
-                            mirror_policy: None,
-                            view_byte_range: view.byte_range,
-                            part_byte_range: entry.byte_range,
-                        });
+                        result.profile = Some(profile(0x61000001, entry.byte_range));
                     }
                     result.parts.push(PartRecord {
                         byte_range: entry.byte_range,
@@ -1313,6 +1475,7 @@ impl Document {
                         first_child_source_id: u(264),
                         previous_source_id: u(268),
                         next_source_id: u(272),
+                        frame_offset: Some(180),
                     });
                     for (a, z) in [(12, 16), (252, 260), (276, 356)] {
                         result.opaque(at + a, at + z, "part_metadata");
@@ -1327,16 +1490,20 @@ impl Document {
                     }
                     entities += 1;
                     if entry.kind == "entity" {
-                        if let Some(part) = result
-                            .parts
-                            .last_mut()
-                            .filter(|p| entry.owner_offset == Some(p.byte_range.start))
-                        {
+                        if let Some(part) = result.parts.last_mut().filter(|p| {
+                            entry.owner_offset == Some(p.byte_range.start)
+                                || (document_root && entry.owner_offset.is_none())
+                        }) {
                             part.entities
                                 .push(crate::native::read_legacy_entity(b, entry.byte_range));
                         } else {
                             result.index_status = Status::Partial;
                         }
+                    } else if entry.kind == "metadata" && big_metadata_layout(b) {
+                        // Framing only: the saved trees and attributes inside
+                        // the block are read by the body readers, if at all.
+                        result.opaque(at, entry.byte_range.end, "entity_metadata");
+                        continue;
                     } else {
                         result.index_status = Status::Partial;
                         result.issue(
@@ -1359,7 +1526,7 @@ impl Document {
                 ErrorKind::Unsupported,
                 "parts.no_legacy_root",
                 0,
-                "No qualified big-endian 61000001 root; use read_views for inventory",
+                "No qualified big-endian root in a 3D view; use read_views for inventory",
             );
         } else {
             result.hierarchy(limits)?;

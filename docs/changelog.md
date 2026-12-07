@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+### Added
+
+- Single-leaf bodies: a body whose saved tree is one leaf is read from that
+  leaf. Such documents save no final B-Rep for the body, so they converted to
+  nothing before.
+  - `read_csg()` reads one saved primitive named by its owner's saved tree in
+    V7L2–V7L5 (listed behind the owner's metadata block, followed by one fixed
+    result record) and in V8L2–V8L4 (saved inside the metadata block). The
+    primitive has the component layout of a V7L7 leaf and is decoded by the
+    same core rules as a standalone record, in root-relative millimetres; a
+    mirrored owner requires the mirrored record. `PartProfile.csg_layout` is
+    `"v7_leaf"` and `"v8_embedded_leaf"` for these profiles, and `read_csg()`
+    no longer answers `csg.profile` for them: without such a tree the index
+    is `complete` and has no bodies. Unqualified records are reported as
+    `csg.metadata`, `csg.owner` or `csg.operand_layout` and never drawn. A V8
+    owner that lists native geometry, or a result marker that is not the
+    result of another of its blocks, keeps its listed bodies and its leaves
+    are not read. See [single-leaf bodies](csg.md#single-leaf-bodies).
+  - `read_saved_bodies()` binds a saved B-Rep that is the single leaf of its
+    owner's tree (marker states `0x108e1`/`0x108a1`): listed in V7L2–V7L5,
+    where it reported `saved.result_layout`, and saved inside the owner
+    metadata in V8L2–V8L4, where it was not found at all. Binding, frame and
+    units are those of a final marker; the same owner rule applies in V8.
+  - `read_part_shapes()` converts the saved bodies and the leaf bodies of one
+    owner together in these profiles.
+- Big-endian saved bodies. `read_parts()` now answers for big-endian V3L4,
+  V3L5, V3L8, V3L9 and V5L1–V5L4 as well as V6L1, V6L2 and V7L1: a V3
+  document is its own root, a V5 document's one owner record is the root, and
+  the later versions keep their `61000001` root part. `read_saved_bodies()`
+  binds the 48-byte markers owned by that root to the resource carrying the
+  same identifier and places it with the resource header frame relative to
+  the root frame, in millimetres (`saved_body_layout="big_source_id"`);
+  `read_part_shapes()` converts them. See
+  [big-endian documents](saved-bodies.md#big-endian-documents).
+- `PartProfile.mirror_policy="stored_frame"` for V7L2–V7L5: a mirrored
+  internal occurrence exposes its stored rigid frame as `world_transform`.
+
+### Changed
+
+- Big-endian V6L1/V6L2/V7L1 part profiles report
+  `coordinate_convention="root_relative"`, `source_length_unit="mm"` and
+  `saved_body_layout="big_source_id"` (were `"unqualified"`, `None`, `None`).
+  The root part's `world_transform` is the identity instead of `None`; frames
+  of other big-endian parts remain `None`. A metadata block whose counted
+  records consume it exactly no longer makes the index `partial`;
+  `parts.legacy_metadata` is kept for other metadata records.
+- V7L2–V7L5 no longer report `parts.mirrored_placement` for a mirrored
+  internal occurrence: `placement.world_transform` is its stored rigid frame.
+  `orientation_world_transform` stays `None`, parts beneath it stay unplaced
+  and saved bodies under a mirrored owner stay unsupported.
+- The saved marker state `0x108c0` binds on 352-byte V8L3 parts as it does on
+  V8L4 and on extended owners, and so does its hidden form `0x10880`: V8L3
+  resaves of V1–V3 documents keep the state of their original markers.
+  V8L1/V8L2 still report `saved.result_layout` for it on 352-byte parts.
+
 ### Fixed
 
 - `read_assembly` places an external reference with the first coordinate

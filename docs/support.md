@@ -8,9 +8,13 @@ The [view and drawing APIs](drawing.md) classify old originals and
 registered parts, inventory counted view records in both byte orders, and read
 bounded saved 2D points, lines, circles, arcs and UTF-16LE text content. Text
 layout, dimensions, hatching and projection evaluation remain unsupported.
-Big-endian V6L1/V6L2/V7L1 also have a bounded internal `61000001` part inventory;
-its coordinates remain raw and its units, evaluated placement and geometry
-remain unqualified. Other old 3D owners are retained by the view inventory.
+Big-endian V3L4, V3L5, V3L8, V3L9, V5L1–V5L4, V6L1, V6L2 and V7L1 have a
+bounded root inventory: the `61000001` part records of V6L1/V6L2/V7L1, the one
+owner record of a V5 document, or the document itself for V3. The root frame
+is the document frame in millimetres and the [saved bodies](saved-bodies.md)
+owned by the root bind and convert. Frames of other big-endian parts stay raw,
+and native entities and appearance stay opaque. Other old 3D owners are
+retained by the view inventory.
 
 The current [part API](parts.md) reads qualified little-endian V7L2–V7L7 and
 V8L1/V8L2/V8L3/V8L4 inventories, hierarchy, snapshot definitions, names/comments,
@@ -25,14 +29,19 @@ These qualified little-endian profiles expose root-relative millimetre frames. V
 corrects placement for nonidentity saved roots; original stored coordinates
 remain available. V7L6/V7L7 revision 2 and V8L1/V8L2/V8L3/V8L4 revision 3
 add signed occurrence orientation and bounded internal mirror geometry.
-V7L2–V7L5 mirror placement remains unqualified. The separate
+V7L2–V7L5 expose the stored rigid frame of a mirrored internal occurrence
+(`mirror_policy="stored_frame"`); its signed orientation and everything beneath
+it remain unqualified. The separate
 [assembly API](references.md) resolves explicit local reference roots or a caller
 resolver for V7L6/V7L7/V8L1/V8L2/V8L3/V8L4, composing qualified external placements and
 mirrors. Default part reads remain single-file.
 
 V7L2–V7L5 use separate `opaque_entities` profiles: part frames and structure
-are qualified, while native geometry and appearance remain unsupported. Their
-saved final bodies bind by native source ID, as in V7L6.
+are qualified, while listed native geometry and appearance remain unsupported.
+Their saved final bodies bind by native source ID, as in V7L6. A body whose
+saved tree is a single leaf is read from that leaf: one saved primitive
+([single-leaf bodies](csg.md#single-leaf-bodies), also saved inside the owner
+metadata of V8L2–V8L4) or one saved B-Rep.
 V7L6 additionally enables bounded standalone primitives. Registered parts and non-3D views are not promoted to empty models.
 
 The reader also exposes [saved 3D parameter tables](parameters.md) and the

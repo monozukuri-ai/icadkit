@@ -1,4 +1,7 @@
-"""Bounded V7L7 final-body programs; operands are never finished entities.
+"""Bounded saved final-body programs; operands are never finished entities.
+
+V7L7 postfix programs of analytic operands, and the single-leaf bodies of
+V7L2-V7L5 and V8L2-V8L4: one saved primitive named by its owner's saved tree.
 
 Reading is dependency-free. Evaluation imports the optional OCCT runtime only
 on request. This API does not establish complete model or feature-history support.
@@ -20,8 +23,8 @@ from .errors import (
     UnsupportedFormatError,
 )
 from .models import ByteRange, Diagnostic, ErrorCategory, Status
-from .native import NativeAppearance, NativePrimitive, ProfileSegment
-from .parts import Part, PartIndex, PartLimits, _frame, _relative
+from .native import NativeAppearance, NativePrimitive, ProfileSegment, _read_entity
+from .parts import Part, PartIndex, PartLimits, _frame, _global_entity, _relative
 
 if TYPE_CHECKING:
     from .document import Document
@@ -423,10 +426,362 @@ def _profile(
     )
 
 
+# Header words observed on owner metadata blocks that hold a single leaf.
+_LEAF_HEADERS = (0xC9500088, 0xC9510088, 0xC9580088)
+
+
+def _owner_metadata(parts: PartIndex) -> dict[str, list[ByteRange]]:
+    """Metadata blocks by owner: a block follows its part record and precedes
+    that owner's entity list. Position alone never assigns another owner."""
+    ordered = sorted(parts.parts, key=lambda p: p.byte_range.start)
+    starts = [p.byte_range.start for p in ordered]
+    found: dict[str, list[ByteRange]] = defaultdict(list)
+    for opaque in parts.opaque_ranges:
+        if opaque.reason != "entity_metadata":
+            continue
+        i = bisect_right(starts, opaque.byte_range.start) - 1
+        if i < 0:
+            continue
+        owner = ordered[i]
+        if owner.byte_range.end <= opaque.byte_range.start and (
+            not owner.entities
+            or opaque.byte_range.end <= owner.entities[0].byte_range.start
+        ):
+            found[owner.part_id].append(opaque.byte_range)
+    return found
+
+
+def _subrecords(
+    b: bytes,
+    at: int,
+    headers: tuple[int, ...] = (0xC9500088, 0xC9580088),
+) -> tuple[int, list[tuple[int, int, int]]]:
+    """The saved tree identifier and the (tag, offset, length) subrecords of
+    one metadata block. Every length is checked; nothing is searched for."""
+    if len(b) < 164 or _word(b, 0) != 0x21000000 or _word(b, 4) + 4 != len(b):
+        _fail("csg.metadata", "Unqualified CSG metadata framing", at)
+    if _word(b, 12) or _word(b, 16) not in headers:
+        _fail("csg.metadata", "Unqualified CSG metadata header", at)
+    key = _word(b, 152)
+    if key & 0xF0000000 != 0xC0000000 or not key & 0x0FFFFFFF or _word(b, 156):
+        _fail("csg.tree", "Unqualified saved CSG tree identifier", at + 152)
+    pos = 160
+    found = []
+    for _ in range(_word(b, 8)):
+        tag = _word(b, pos)
+        length = tag & 0xFFFFFF
+        if length < 16 or length % 4 or pos + length > len(b):
+            _fail("csg.metadata", "Unqualified CSG metadata entries", at + pos)
+        found.append((tag >> 24, pos, length))
+        pos += length
+    if pos != len(b):
+        _fail("csg.metadata", "Unqualified CSG metadata entries", at + pos)
+    return key & 0x0FFFFFFF, found
+
+
+def _leaf_tree(
+    b: bytes, records: list[tuple[int, int, int]], layout: str
+) -> tuple[int, int] | None:
+    """The token and offset of a saved tree that is exactly one leaf, or None
+    when the block holds another kind of tree."""
+    trees = [(pos, length) for tag, pos, length in records if tag == 0x79]
+    if len(trees) != 1:
+        return None
+    pos, length = trees[0]
+    # The fourth word is 1 or 0x801 in the observed V7L2-V7L5 trees (the
+    # envelope record repeats it) and 0 in V8 trees; its meaning is retained.
+    if (
+        length != 20
+        or _word(b, pos + 4)
+        or _word(b, pos + 8) != 1
+        or _word(b, pos + 12) not in ((1, 0x801) if layout == "v7_leaf" else (0,))
+    ):
+        return None
+    token = _word(b, pos + 16)
+    return (token, pos) if token & 0xF0000000 == 0x80000000 else None
+
+
+def _leaf_owner(doc: Document, part: Part, blocks: list[ByteRange]) -> bool:
+    """Whether a V8 owner saves its single-leaf bodies as leaves only.
+
+    Such an owner lists no result for a single-leaf body. When it lists
+    native geometry, or when its listed result markers are not exactly the
+    results of its other blocks, a listed record may be the result of a leaf
+    and the leaf only its definition; the owner is left to the other readers.
+    """
+    others = 0
+    for meta in blocks:
+        block = doc.source_bytes(meta)
+        try:
+            _, records = _subrecords(block, meta.start, _LEAF_HEADERS)
+        except IcadError:
+            others += 1
+            continue
+        if _leaf_tree(block, records, "v8_embedded_leaf") is None:
+            others += 1
+    results = 0
+    for entity in part.entities:
+        if entity.raw_type == 85:
+            raw = doc.source_bytes(entity.byte_range)
+            # Component markers (0x109e1/0x109a1) are not results.
+            if len(raw) < 16 or _word(raw, 12) & 0xFFFFFF not in (0x109E1, 0x109A1):
+                results += 1
+        elif entity.primitive is not None or entity.geometry_status in (
+            "unsupported",
+            "invalid",
+        ):
+            return False
+    return results == others
+
+
+def _leaf_bodies(
+    doc: Document,
+    parts: PartIndex,
+    limits: CsgLimits,
+    root_frame: tuple[tuple[float, ...], ...],
+) -> list[CsgBody]:
+    """Bodies that are one saved primitive named by their owner's saved tree.
+
+    V7L2-V7L5 list the primitive behind the metadata block, followed by one
+    fixed result record; V8L2-V8L4 save it inside the block and list no
+    result for it. The primitive has the component layout of a V7L7
+    single-leaf body and is decoded by the same core rules as a standalone
+    record. A tree of several operands, a saved B-Rep leaf, a V8 owner that
+    lists a possible result of the leaf and every other layout are left to
+    the other readers.
+    """
+    assert parts.profile is not None
+    layout = parts.profile.csg_layout
+    owners = {p.part_id: p for p in parts.parts}
+
+    def placed(owner: Part) -> bool:
+        # The owner may itself be a mirrored occurrence with a stored frame;
+        # every ancestor must be a plain internal occurrence.
+        if owner.is_external or owner.placement.world_transform is None:
+            return False
+        seen = {owner.part_id}
+        parent = owner.parent_id
+        while parent is not None:
+            ancestor = owners.get(parent)
+            if (
+                parent in seen
+                or ancestor is None
+                or ancestor.is_external
+                or ancestor.is_mirror
+                or ancestor.placement.world_transform is None
+            ):
+                return False
+            seen.add(parent)
+            parent = ancestor.parent_id
+        return True
+
+    metadata = _owner_metadata(parts)
+    leaf_owners: dict[str, bool] = {}
+    bodies: list[CsgBody] = []
+    blocks = [
+        (part, meta)
+        for part in parts.parts
+        for meta in metadata.get(part.part_id, [])
+        # V7L2-V7L5: one tree and its two listed records per owner. A V8
+        # owner saves one block per body, each naming its own leaf.
+        if layout != "v7_leaf" or len(metadata[part.part_id]) == 1
+    ]
+    for part, meta in blocks:
+        raw_program = doc.source_bytes(meta)
+        try:
+            tree_id, records = _subrecords(raw_program, meta.start)
+        except IcadError:
+            continue
+        tree = _leaf_tree(raw_program, records, layout or "")
+        if tree is None:
+            continue
+        if layout != "v7_leaf":
+            if part.part_id not in leaf_owners:
+                leaf_owners[part.part_id] = _leaf_owner(
+                    doc, part, metadata[part.part_id]
+                )
+            if not leaf_owners[part.part_id]:
+                continue
+        token, tree_at = tree
+        listed = {}
+        for e in part.entities:
+            raw = doc.source_bytes(e.byte_range)
+            if len(raw) >= 20:
+                listed[_word(raw, 16)] = e
+        embedded: ByteRange | None = None
+        if layout == "v7_leaf":
+            leaf = listed.get(token)
+            # A saved B-Rep leaf (type 85) belongs to the saved-body reader.
+            if leaf is None or leaf.raw_type == 85:
+                continue
+            span = leaf.byte_range
+        else:
+            holders = [
+                (pos, length)
+                for tag, pos, length in records
+                if tag == 0x7C and _word(raw_program, pos + 12) == token
+            ]
+            if len(holders) != 1:
+                continue
+            pos, length = holders[0]
+            if length < 16 + 48 or raw_program[pos + 16 + 15] == 85:
+                continue
+            embedded = ByteRange(meta.start + pos, meta.start + pos + length)
+            span = ByteRange(embedded.start + 16, embedded.end)
+        if len(bodies) >= limits.max_bodies:
+            _fail(
+                "csg.limit_bodies",
+                "CSG body count exceeds max_bodies",
+                span.start,
+                "limit_exceeded",
+            )
+        b = doc.source_bytes(span)
+        program_range = ByteRange(meta.start + tree_at, meta.start + tree_at + 20)
+        source_id: int | None = None
+        operands: tuple[CsgOperand, ...] = ()
+        appearance = NativeAppearance(
+            None, None, None, "unsupported", ByteRange(span.start, span.start), b""
+        )
+        status: Status = "complete"
+        diagnostics: tuple[Diagnostic, ...] = ()
+        try:
+            if not placed(part):
+                _fail(
+                    "csg.owner",
+                    "Unqualified CSG owner placement",
+                    part.byte_range.start,
+                )
+            tags = sorted(tag for tag, _, _ in records)
+            extra = [t for t in tags if t not in (0x79, 0x7A, 0x7C, 0x81)]
+            if (
+                extra
+                or tags.count(0x7A) > 1
+                or tags.count(0x81) != (1 if layout == "v7_leaf" else 0)
+                or tags.count(0x7C) != (0 if layout == "v7_leaf" else 1)
+                or any(length != 216 for tag, _, length in records if tag == 0x7A)
+                or any(
+                    length != 80
+                    or _word(raw_program, pos + 4)
+                    or _word(raw_program, pos + 8) != 1
+                    for tag, pos, length in records
+                    if tag == 0x81
+                )
+            ):
+                _fail(
+                    "csg.metadata",
+                    "Unqualified records beside the single-leaf tree",
+                    meta.start,
+                )
+            flags = _word(b, 12) & 0xFFFFFF
+            if layout == "v7_leaf":
+                # The owner lists the leaf and one fixed 40-byte result record.
+                others = [e for e in part.entities if e.byte_range != span]
+                marker = (
+                    doc.source_bytes(others[0].byte_range) if len(others) == 1 else b""
+                )
+                if (
+                    len(part.entities) != 2
+                    or len(marker) != 40
+                    or _word(marker, 0) != 40
+                    or not _word(marker, 4)
+                    or _word(marker, 8)
+                    or _word(marker, 12) not in (0x560124C1, 0x56012481)
+                    or _word(marker, 16) & 0xF0000000 != 0x80000000
+                    or _word(marker, 20)
+                    or _word(marker, 24) != 0xFD000010
+                    or _word(marker, 28) != 0x01000000
+                    or _word(marker, 32)
+                    or _word(marker, 36)
+                ):
+                    _fail(
+                        "csg.owner",
+                        "Only one saved leaf with its result record is qualified",
+                        part.byte_range.start,
+                    )
+                source_id = _word(b, 16)
+            else:
+                assert embedded is not None
+                head = doc.source_bytes(ByteRange(embedded.start, embedded.start + 16))
+                if (
+                    _word(head, 4)
+                    or _word(head, 8) != embedded.length - 8
+                    or _word(b, 0) != span.length
+                ):
+                    _fail(
+                        "csg.owner",
+                        "Only one saved leaf inside its owner metadata is qualified",
+                        part.byte_range.start,
+                    )
+                source_id = _word(b, 8)
+            if (
+                flags not in (0x100E1, 0x100A1, 0x110E1, 0x110A1)
+                or _word(b, 32)
+                or bool(flags & 0x1000) != bool(part.is_mirror)
+            ):
+                _fail(
+                    "csg.operand_layout",
+                    "Unqualified single-leaf component header or mirror",
+                    span.start,
+                )
+            record = (
+                doc._handle.read_component(span.start, span.end)
+                if layout == "v7_leaf"
+                else doc._handle.read_embedded_component(span.start, span.end)
+            )
+            entity = _read_entity(doc, record, part.part_id)
+            appearance = entity.appearance
+            if entity.primitive is None:
+                issues = [d for d in entity.diagnostics if d.code != "native.color"]
+                invalid = entity.geometry_status == "invalid"
+                _fail(
+                    "csg.operand_dimensions" if invalid else "csg.operand_layout",
+                    issues[-1].message
+                    if issues
+                    else "Unqualified single-leaf primitive",
+                    issues[-1].byte_offset if issues else span.start,
+                    "invalid" if invalid else "unsupported",
+                )
+            entity = _global_entity(entity, root_frame)
+            if entity.primitive is None:
+                _fail(
+                    "csg.operand_frame",
+                    "Component global frame overflowed",
+                    span.start + 48,
+                    "invalid",
+                )
+            assert entity.primitive is not None
+            operands = (CsgOperand(token, entity.entity_id, entity.primitive),)
+        except LimitExceededError:
+            raise
+        except IcadError as exc:
+            status = (
+                "invalid" if exc.diagnostic.category == "invalid" else "unsupported"
+            )
+            diagnostics = (exc.diagnostic,)
+            operands = ()
+        bodies.append(
+            CsgBody(
+                f"entity:{span.start:x}",
+                part.part_id,
+                source_id,
+                tree_id,
+                (token,),
+                operands,
+                span,
+                program_range,
+                raw_program,
+                appearance,
+                status,
+                diagnostics,
+            )
+        )
+    return bodies
+
+
 def _read_csg(doc: Document, parts: PartIndex, limits: CsgLimits) -> CsgIndex:
     if (
         parts.profile is None
-        or parts.profile.csg_layout != "v7_postfix"
+        or parts.profile.csg_layout not in ("v7_postfix", "v7_leaf", "v8_embedded_leaf")
         or parts.status.index != "complete"
         or parts.source_length_unit != "mm"
     ):
@@ -434,12 +789,20 @@ def _read_csg(doc: Document, parts: PartIndex, limits: CsgLimits) -> CsgIndex:
             "unsupported",
             "csg.profile",
             12,
-            "CSG requires a complete qualified V7L7 index and root frame",
+            "CSG requires a complete qualified index and root frame",
         )
         return CsgIndex(doc.source_sha256, (), "unsupported", (d,))
     root = next(p for p in parts.parts if p.is_root)
     root_frame = _frame(list(struct.unpack("<9d", root.placement.raw_coordinate_bytes)))
     assert root_frame is not None
+    if parts.profile.csg_layout != "v7_postfix":
+        leaves = _leaf_bodies(doc, parts, limits, root_frame)
+        return CsgIndex(
+            doc.source_sha256,
+            tuple(leaves),
+            "complete" if all(b.status == "complete" for b in leaves) else "partial",
+            (),
+        )
     bodies: list[CsgBody] = []
     owners = {p.part_id: p for p in parts.parts}
 

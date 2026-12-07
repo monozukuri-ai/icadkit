@@ -132,6 +132,7 @@ class DocumentHandle:
     ) -> RawTrailerBlock: ...
     def read_parts(self, policy: tuple[int, int, int, int]) -> RawPartIndex: ...
     def read_component(self, start: int, end: int) -> RawNativeEntity: ...
+    def read_embedded_component(self, start: int, end: int) -> RawNativeEntity: ...
     def read_geometry(
         self,
         resource_id: str,
@@ -231,6 +232,7 @@ class RawPart(TypedDict):
     raw_comment: bytes
     placement_values: list[float]
     coordinate_values: list[float]
+    frame_offset: int | None
     raw_reference_name: bytes
     extra_fields: list[tuple[tuple[int, int], bytes]]
     opaque_attributes: list[tuple[tuple[int, int], int, int, bytes]]
@@ -257,11 +259,12 @@ class RawPartProfile(TypedDict):
             "v7_source_id",
             "v8_resource_association",
             "v8l1_saved_body",
+            "big_source_id",
         ]
         | None
     )
-    csg_layout: Literal["v7_postfix"] | None
-    mirror_policy: Literal["stored_parity"] | None
+    csg_layout: Literal["v7_postfix", "v7_leaf", "v8_embedded_leaf"] | None
+    mirror_policy: Literal["stored_parity", "stored_frame"] | None
     view_byte_range: tuple[int, int]
     part_byte_range: tuple[int, int]
 

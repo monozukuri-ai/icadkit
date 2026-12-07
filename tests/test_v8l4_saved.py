@@ -64,19 +64,23 @@ def saved_document(profile, state):
     return icadkit.read(bytes(data))
 
 
-def test_c0_marker_binds_on_a_352_byte_v8l4_part():
-    doc = saved_document("v8l4", 0x550108C0)
+@pytest.mark.parametrize("profile", ["v8l3", "v8l4"])
+@pytest.mark.parametrize("state", [0x550108C0, 0x55010880])
+def test_c0_marker_binds_on_a_352_byte_v8l3_or_v8l4_part(profile, state):
+    # V8L4 purchased parts, and V8L3 resaves of documents whose original
+    # markers carry the state; 0x80 is its hidden form.
+    doc = saved_document(profile, state)
     index = icadkit.read_saved_bodies(doc)
     assert index.status == "complete" and len(index.bodies) == 1
     body = index.bodies[0]
     assert body.status == "complete"
     assert body.resource_id == doc.resources[0].resource_id
     assert body.binding_kind == "resource_association"
-    assert body.appearance.visible is True
+    assert body.appearance.visible is bool(state & 0x40)
 
 
-@pytest.mark.parametrize("profile", ["v8l3", "v8l2"])
-def test_c0_marker_stays_unqualified_on_352_byte_parts_before_v8l4(profile):
+@pytest.mark.parametrize("profile", ["v8l1", "v8l2"])
+def test_c0_marker_stays_unqualified_on_352_byte_parts_before_v8l3(profile):
     doc = saved_document(profile, 0x550108C0)
     index = icadkit.read_saved_bodies(doc)
     assert index.status != "complete"

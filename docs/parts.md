@@ -1,14 +1,30 @@
 # Native parts
 
-The big-endian V6L1/V6L2/V7L1 `61000001` profiles provide internal
-part inventories, names/comments and bounded hierarchy links. Both coordinate
-blocks are retained as raw values; `entity_policy=inventory_only`,
-`coordinate_convention=unqualified` and `source_length_unit=None` prevent
-evaluated placement or geometry claims. Old metadata keeps traversal partial.
-Mirror/external layouts stop the qualified inventory. This adds no big-endian
-assembly resolver, saved-body binding or 3D viewer geometry. Use
-[read_views() / read_drawing()](drawing.md) for older owners, registered parts
-and 2D documents, including V1L9/V3/V5 originals.
+The big-endian profiles provide a root inventory for V3L4, V3L5, V3L8, V3L9,
+V5L1–V5L4, V6L1, V6L2 and V7L1:
+
+- V6L1/V6L2/V7L1 save `61000001` part records with names/comments and bounded
+  hierarchy links, as before;
+- a V5 document saves one owner record: its name, comment and one frame. It is
+  the root, with `Part.placement.coordinate_byte_range` at the stored frame and
+  an empty `raw_bytes` (it stores no separate placement block);
+- a V3 document saves no owner record. The document itself is the root:
+  `Part.byte_range` is the 8-byte header of the 3D view record, the name is the
+  document header name, the frame is the identity and both raw ranges are
+  empty. Its `source_id` and that of a V5 owner is `0xE0000000`, an identifier
+  no stored record uses.
+
+`coordinate_convention=root_relative` and `source_length_unit="mm"` apply to
+the root and its [saved bodies](saved-bodies.md#big-endian-documents): the
+root's `world_transform` is the identity. `entity_policy=inventory_only` still
+keeps every listed entity opaque and the frames of other parts raw (their
+`world_transform` is `None`), reported once as `parts.inventory_profile`.
+Metadata blocks whose counted records consume the block exactly are framed
+without interpreting them; another metadata record keeps traversal partial
+(`parts.legacy_metadata`). Mirror/external layouts stop the inventory. There
+is no big-endian assembly resolver. Use
+[read_views() / read_drawing()](drawing.md) for registered parts, 2D documents
+and the other old versions.
 
 V8L1 parametric standard-part templates and their V8L3 resaves now retain their
 real document root and its owned entity list. The counted preamble and extended

@@ -1,6 +1,7 @@
 # Bounded V7L7 CSG
 
-The CSG API reads selected saved V7L7 final-body programs.
+The CSG API reads selected saved V7L7 final-body programs and the
+[single-leaf bodies](#single-leaf-bodies) of V7L2–V7L5 and V8L2–V8L4.
 `read_csg()` is dependency-free. `evaluate_csg()` uses the optional `preview`
 extra to evaluate analytic solids with OCCT and generate a display mesh.
 This is partial model support; it does not reconstruct feature history or
@@ -81,6 +82,45 @@ unsupported. Empty or lower-dimensional boolean results are also unsupported.
 An unknown instruction or missing/ambiguous reference rejects the entire body;
 no intermediate solid, operand-only replacement, healing or fuzzy repair is used.
 Other independent, qualified bodies can still be displayed.
+
+## Single-leaf bodies
+
+A body whose saved tree is exactly one leaf needs no program. V7L7 reads such
+a leaf as described above. `read_csg()` also reads it in the profiles whose
+`PartProfile.csg_layout` is `"v7_leaf"` (V7L2–V7L5) or `"v8_embedded_leaf"`
+(V8L2–V8L4); these profiles qualify no other program, and `read_csg()` returns
+an index without bodies when a document has no such tree.
+
+- V7L2–V7L5 list the primitive behind the owner's metadata block, followed by
+  one fixed 40-byte result record. The block holds the one-token tree naming
+  the primitive, the fixed envelope record and at most one material record.
+  The owner's list must be exactly those two records.
+- V8L2–V8L4 save the primitive inside the metadata block, in the record the
+  one-token tree names, with the primitive's identifier in the third word, and
+  list no result for it. An owner saves one block per such body, so it can
+  hold several leaves, next to listed saved final bodies that are the results
+  of its other blocks. An owner that lists native geometry, or whose listed
+  result markers are not exactly the results of its other blocks, is not read
+  this way: a listed record may be the saved result of a leaf, and the leaf
+  only its definition. Its leaves are left alone and the owner keeps its
+  listed bodies.
+
+The primitive has the component layout of a V7L7 leaf (component bit set, no
+explicit-result bit, no result backlink) and is decoded by the same core rules
+as a standalone record: boxes, cylinders, spheres, cones, tori, extrusions and
+revolutions, in `inverse(saved_root_frame) * saved_frame` millimetres. A
+mirrored owner requires the mirrored form of the record and the other way
+round; a leaf below a mirrored or external ancestor stays `csg.owner`.
+`CsgBody.tokens` is the one saved token. In a V8 body that token names the
+holding record, so `CsgOperand.source_id` is that token while
+`CsgBody.source_id` is the primitive's own identifier. A saved B-Rep leaf is
+left to the [saved-body reader](saved-bodies.md#single-leaf-b-rep-markers).
+
+Other records beside the tree are `csg.metadata`, another listed record or
+result record is `csg.owner`, and an unqualified component header, mirror
+state or primitive layout is `csg.operand_layout`; nothing is drawn for those
+bodies. `read_part_shapes()` converts the saved bodies and the leaf bodies of
+one owner together in these profiles: they are distinct bodies.
 
 ## Evaluation and limits
 

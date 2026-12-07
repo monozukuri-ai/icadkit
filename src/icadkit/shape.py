@@ -546,8 +546,18 @@ def _part_shape(context: _Context, part: Part, frame: ShapeFrame) -> PartShape:
     ]
     saved_ok = any(b.status == "complete" for b in saved)
     csg_ok = any(b.status == "complete" for b in csg)
+    profile = context.parts.profile
     chosen: list[tuple[ShapeSource, _Body]]
-    if saved_ok or (saved and not csg_ok):
+    if (
+        profile is not None
+        and profile.csg_layout in ("v7_leaf", "v8_embedded_leaf")
+        and (saved or csg)
+    ):
+        # A single-leaf body is one saved primitive, never a second reading of
+        # a saved final body: an owner's saved bodies and leaves are distinct
+        # bodies and are all converted.
+        chosen = [("saved", b) for b in saved] + [("csg", b) for b in csg]
+    elif saved_ok or (saved and not csg_ok):
         chosen = [("saved", b) for b in saved]
     elif csg:
         chosen = [("csg", b) for b in csg]

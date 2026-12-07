@@ -342,8 +342,14 @@ def test_component_ownership_and_geometry_guards(change, code):
 
 
 def test_profile_and_program_limits():
+    # A profile without a qualified program or leaf layout is unsupported; a
+    # leaf profile without a saved single-leaf tree simply has no bodies.
+    v8l1 = icadkit.read(
+        view_parts([part(ROOT, root=True, profile="v8l1")], profile="v8l1")
+    )
+    assert icadkit.read_csg(v8l1).status == "unsupported"
     v8 = icadkit.read(view_parts([part(ROOT, root=True)]))
-    assert icadkit.read_csg(v8).status == "unsupported"
+    assert icadkit.read_csg(v8).bodies == ()
     for limits in (
         icadkit.CsgLimits(max_operands=1),
         icadkit.CsgLimits(max_stack_depth=1),

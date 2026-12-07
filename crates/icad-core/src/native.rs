@@ -170,7 +170,9 @@ fn payload_length(bytes: &[u8]) -> usize {
 
 fn doubles(bytes: &[u8]) -> Vec<f64> {
     bytes
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|chunk| {
             let mut raw = [0; 8];
             raw.copy_from_slice(chunk);
@@ -285,6 +287,20 @@ pub(crate) fn read_component_entity(bytes: &[u8], byte_range: ByteRange) -> Nati
     decode_entity(bytes, byte_range, true)
 }
 
+/// A component record saved inside its owner's metadata block instead of the
+/// owner's entity list. It keeps the component layout but stores its
+/// identifier in the third word and zero where a listed record stores it. The
+/// caller has framed the record and checks the saved tree that names it.
+pub(crate) fn read_embedded_entity(bytes: &[u8], byte_range: ByteRange) -> NativeEntityRecord {
+    if bytes.len() < 20 || word(bytes, 8) & 0xf0000000 != 0x80000000 || word(bytes, 16) != 0 {
+        return unqualified_layout(undecoded_entity(bytes, byte_range));
+    }
+    let mut listed = bytes.to_vec();
+    listed.copy_within(8..12, 16);
+    listed[8..12].fill(0);
+    decode_entity(&listed, byte_range, true)
+}
+
 fn decode_entity(bytes: &[u8], byte_range: ByteRange, component: bool) -> NativeEntityRecord {
     let mut result = undecoded_entity(bytes, byte_range);
     if !component {
@@ -385,7 +401,7 @@ fn decode_entity(bytes: &[u8], byte_range: ByteRange, component: bool) -> Native
         &bytes[48..]
     };
     let mut values = Vec::new();
-    for raw in numeric.chunks_exact(8) {
+    for raw in numeric.as_chunks::<8>().0 {
         let mut value = [0; 8];
         value.copy_from_slice(raw);
         values.push(f64::from_le_bytes(value));
@@ -625,7 +641,7 @@ fn profile_extrusion(values: &[f64], flags: &[u8]) -> Result<Vec<f64>, ShapeErro
         "Profile is open, degenerate, self-intersecting or has an invalid arc",
     );
     let height = values[0];
-    let elements: Vec<[f64; 2]> = values[1..].chunks_exact(2).map(|v| [v[0], v[1]]).collect();
+    let elements: Vec<[f64; 2]> = values[1..].as_chunks::<2>().0.to_vec();
     let n = elements.len();
     let flagged = |i: usize| i < 64 && flags[i / 8] >> (7 - i % 8) & 1 == 1;
     if n > 64 || (n..64).any(flagged) || flagged(0) {
@@ -723,7 +739,7 @@ fn revolution(values: &[f64]) -> Result<Vec<f64>, ShapeError> {
         "native.revolution",
         "Revolution profile has a negative radius, or is degenerate or self-intersecting",
     );
-    let points: Vec<[f64; 2]> = values.chunks_exact(2).map(|v| [v[0], v[1]]).collect();
+    let points: Vec<[f64; 2]> = values.as_chunks::<2>().0.to_vec();
     if points.iter().any(|p| p[0] < 0.0) || points.windows(2).any(|w| w[0] == w[1]) {
         return Err(INVALID);
     }
@@ -743,7 +759,7 @@ fn revolution(values: &[f64]) -> Result<Vec<f64>, ShapeError> {
 }
 
 fn simple_polygon(values: &[f64]) -> bool {
-    let points: Vec<_> = values.chunks_exact(2).map(|v| [v[0], v[1]]).collect();
+    let points: Vec<[f64; 2]> = values.as_chunks::<2>().0.to_vec();
     let n = points.len();
     let scale = points
         .iter()
@@ -863,6 +879,35 @@ mod tests {
         assert_eq!(
             decoded(&read_entity(&record(0x100c1, 0), RANGE)),
             Some(("profile_extrusion", 29))
+        );
+    }
+
+    #[test]
+    fn embedded_record_keeps_its_identifier_in_the_third_word() {
+        // The listed component with its identifier moved to the third word.
+        let mut embedded = record(0x100e1, 0);
+        embedded.copy_within(16..20, 8);
+        embedded[16..20].fill(0);
+        let entity = read_embedded_entity(&embedded, RANGE);
+        assert_eq!(decoded(&entity), Some(("profile_extrusion", 29)));
+        assert_eq!(entity.source_id, Some(0x8000_0003));
+        assert_eq!(entity.is_mirror, Some(false));
+        assert_eq!(entity.byte_range.start, RANGE.start);
+        // The same bytes are not a listed component, and a listed component
+        // is not an embedded record: the two layouts never overlap.
+        assert!(read_component_entity(&embedded, RANGE).primitive.is_none());
+        let listed = read_embedded_entity(&record(0x100e1, 0), RANGE);
+        assert!(listed.primitive.is_none());
+        assert_eq!(listed.diagnostics[0].code, "native.layout");
+        // A record without the component bit is not an operand in either form.
+        let mut standalone = record(0x100c1, 0);
+        standalone.copy_within(16..20, 8);
+        standalone[16..20].fill(0);
+        assert!(read_embedded_entity(&standalone, RANGE).primitive.is_none());
+        assert!(
+            read_embedded_entity(&embedded[..16], RANGE)
+                .primitive
+                .is_none()
         );
     }
 }

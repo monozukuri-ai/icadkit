@@ -36,7 +36,8 @@ requires a complete parsed B-Rep and topology plus the optional preview runtime.
 
 ## Qualified binding and geometry
 
-The adapter accepts qualified little-endian V7L2–V7L7 and V8L1/V8L2/V8L3/V8L4,
+The adapter accepts qualified little-endian V7L2–V7L7 and V8L1/V8L2/V8L3/V8L4
+and the root bodies of the [qualified big-endian documents](#big-endian-documents),
 complete part/resource indexes, qualified internal owners (including mirrors
 where the profile qualifies them) and saved root frames.
 External ancestors in a single-file index prevent evaluation. The separate
@@ -76,6 +77,7 @@ its resource's schema, surfaces or tessellation.
 | V7L7 | Native marker source ID to a unique type-134/version-5 resource | `inverse(saved_root_frame) * saved_resource_frame` |
 | V8L1/V8L2/V8L3/V8L4 | The marker's unique association record to a unique type-135/version-6 resource number | `inverse(saved_root_frame) * saved_marker_frame` |
 | Original V8L1 template | Native source ID to a unique type-134/version-5 resource; root-owned 704-byte part with identity root and identical marker/resource frames | Qualified marker frame |
+| Big-endian V3L4–V3L9, V5L1–V5L4, V6L1, V6L2, V7L1 | Native marker source ID of a root-owned marker to a unique type-134 resource (version 2, 3 or 4) | `inverse(saved_root_frame) * saved_resource_frame` |
 
 V8 occurrences can share one resource number while retaining distinct native
 IDs, owners and frames; each has its own association record. Multiple bodies can
@@ -205,8 +207,48 @@ resources, invalid frames, missing catalogs, limits and optional dependencies.
 V7L2–V7L6 use the observed 48-byte final marker and a unique type-134/version-4
 resource binding. CSG operands/programs remain opaque; this path reads the saved
 final B-Rep without evaluating history. V7L2–V7L5 keep their other limits:
-entity geometry and appearance stay opaque and mirrored placements are
-unqualified, so bodies under a mirrored owner are not bound there.
+entity geometry and appearance stay opaque and the signed orientation of a
+mirrored placement is unqualified, so bodies under a mirrored owner are not
+bound there.
+
+### Single-leaf B-Rep markers
+
+A saved B-Rep can be the only leaf of its owner's saved tree instead of the
+result of an explicit program. Its marker then carries the component bit
+without the explicit-result bit (`0x108e1`, hidden `0x108a1`); the component
+states `0x109e1`/`0x109a1` remain operands of another body and are never
+bodies. Such a marker binds and is placed exactly like a final marker when:
+
+- V7L2–V7L5: it is listed behind the owner's metadata block and that block's
+  saved tree is the one token naming the marker;
+- V8L2–V8L4: it is saved inside the owner's metadata block, in the record the
+  one-token tree names, with its identifier in the third word. It binds
+  through its association record; `SavedBody.byte_range` is the record inside
+  the block and the marker frame is read there. The owner must list no native
+  geometry, and its listed result markers must be exactly the results of its
+  other blocks; otherwise a listed record may be the saved result of the
+  leaf, and the leaf is not a body.
+
+Without that tree the state stays `saved.result_layout`. V7L6 and V7L7 do not
+qualify the state. The state `0x108c0` (bit 0 clear) and its hidden form
+`0x10880` are accepted on V8L3 as well as V8L4 and extended owners: V8L3
+resaves of V1–V3 documents keep the state their original markers carry.
+
+### Big-endian documents
+
+The qualified big-endian profiles bind the 48-byte markers owned by the root.
+Multi-byte values are in the file's byte order while the flag, state and tag
+fields are single bytes in the same positions as in the little-endian marker.
+Final states are `0x108c1`/`0x10881` and, in V3 documents, `0x108c0`/`0x10880`;
+the single-leaf state binds when a saved tree of the 3D view is the one token
+naming the marker. The resource frame is the nine doubles at `+32` of the
+resource header, relative to the root frame: the root part record's frame, the
+V5 owner record's frame, or the identity for a V3 document. Bodies of non-root
+parts report `saved.owner`: their frames are not qualified. The marker's
+palette bytes are not qualified, so `appearance.color_index` is `None` and
+only the visibility bit is reported. Placement by a non-identity V5 owner
+frame follows the little-endian root rule and has no independent reference
+measurement yet.
 
 ## Local evidence for bindings and conversion
 
